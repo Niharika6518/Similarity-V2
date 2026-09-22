@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+mysql-connector-python
+sentence-transformers
+numpy
+scikit-learn
+requests
+python-dotenv
+qdrant-client
+pyJWT
+torch
+
+
