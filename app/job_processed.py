@@ -89,6 +89,7 @@ def process_jobs(job_ids: list):
     local_cursor = None
 
     failed_jobs = []
+    successful_job_ids = []
 
     try:
         conn = get_connection()
