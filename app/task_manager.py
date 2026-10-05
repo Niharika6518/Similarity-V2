@@ -1,7 +1,7 @@
 import json
 import uuid
 
-from db import get_connection
+from .db import get_local_connection
 
 
 # ============================================================
@@ -31,7 +31,7 @@ def create_task(job_ids: list):
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
         cursor = conn.cursor()
 
         task_id = str(uuid.uuid4())
@@ -92,7 +92,7 @@ def get_task(task_id: str):
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
 
         cursor = conn.cursor(
             dictionary=True
@@ -157,7 +157,7 @@ def update_task_status(
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
         cursor = conn.cursor()
 
         cursor.execute(
@@ -199,10 +199,13 @@ def update_progress(
     processed_jobs: int
 ):
     """
-    Update how many jobs have completed the pipeline.
+    Update how many jobs the worker has attempted.
 
-    A job should count as processed only after it has
-    successfully reached Qdrant.
+    This represents task progress, not the number of jobs
+    successfully stored in Qdrant.
+
+    Individual job/stage success and failure are recorded
+    separately in job_task_logs.
     """
 
     if processed_jobs < 0:
@@ -215,7 +218,7 @@ def update_progress(
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
         cursor = conn.cursor()
 
         cursor.execute(
@@ -246,8 +249,6 @@ def update_progress(
 
         if conn:
             conn.close()
-
-
 # ============================================================
 # LOG JOB STAGE
 # ============================================================
@@ -277,7 +278,7 @@ def log_task_event(
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection() 
         cursor = conn.cursor()
 
         cursor.execute(
@@ -354,7 +355,7 @@ def get_task_logs(
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
 
         cursor = conn.cursor(
             dictionary=True

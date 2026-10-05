@@ -1,7 +1,10 @@
 import re
 import html
 
-from db import get_connection
+from .db import (
+    get_local_connection,
+    get_source_connection
+)
 
 
 def clean_html_text(text: str) -> str:
@@ -11,13 +14,31 @@ def clean_html_text(text: str) -> str:
 
     text = html.unescape(str(text))
 
-    text = re.sub(r"<!--.*?-->"," ",text,flags=re.DOTALL)
+    text = re.sub(
+        r"<!--.*?-->",
+        " ",
+        text,
+        flags=re.DOTALL
+    )
 
-    text = re.sub(r"<(script|style).*?>.*?</\1>"," ",text,flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(
+        r"<(script|style).*?>.*?</\1>",
+        " ",
+        text,
+        flags=re.DOTALL | re.IGNORECASE
+    )
 
-    text = re.sub(r"<[^>]+>"," ",text)
+    text = re.sub(
+        r"<[^>]+>",
+        " ",
+        text
+    )
 
-    text = re.sub( r"\s+"," ",text).strip()
+    text = re.sub(
+        r"\s+",
+        " ",
+        text
+    ).strip()
 
     return text
 
@@ -27,7 +48,8 @@ def build_semantic_text(
     location: str,
     level: str,
     description: str,
-    skills: str) -> str:
+    skills: str
+) -> str:
 
     clean_title = clean_html_text(title)
     clean_level = clean_html_text(level)
@@ -81,57 +103,90 @@ def process_jobs(job_ids: list):
 
         return {
             "status": "no_jobs_provided",
+            "processed_jobs": 0,
+            "successful_job_ids": [],
             "failed_jobs": []
         }
 
-    conn = None
+    source_conn = None
     source_cursor = None
+
+    local_conn = None
     local_cursor = None
 
     failed_jobs = []
     successful_job_ids = []
 
     try:
-        conn = get_connection()
 
-        source_cursor = conn.cursor(
+        # ====================================================
+        # SOURCE DATABASE
+        #
+        # Read:
+        #   joborder
+        #   acc_joborders
+        # ====================================================
+
+        source_conn = get_source_connection()
+
+        source_cursor = source_conn.cursor(
             dictionary=True
         )
-
-        local_cursor = conn.cursor()
 
         format_strings = ",".join(
             ["%s"] * len(job_ids)
         )
+
         select_query = f"""
         SELECT
+            j.joborder_id,
+            j.company_id,
+            j.city AS location_1,
+            j.level AS salt_level,
+            j.title,
+            j.description AS salt_description,
+            j.skills AS salt_skill,
+            j.client_job_id,
+            j.date_created AS source_job_created_at,
 
-        j.joborder_id,
-        j.company_id,
-        j.city AS location_1,
-        j.level AS salt_level,
-        j.title,
-        j.description AS salt_description,
-        j.skills AS salt_skill,
-        j.client_job_id,
-        j.date_created AS source_job_created_at,
-        aj.primary_skill AS acc_skill,
-        aj.primary_location AS acc_location_1,
-        aj.level AS acc_level
-    FROM joborder j
-    LEFT JOIN acc_joborders aj
-        ON aj.job_req_id = j.client_job_id
+            aj.primary_skill AS acc_skill,
+            aj.primary_location AS acc_location_1,
+            aj.level AS acc_level
 
-    WHERE j.deleted_at IS NULL
+        FROM joborder j
 
-      AND j.joborder_id IN ({format_strings})
-"""
+        LEFT JOIN acc_joborders aj
+            ON aj.job_req_id = j.client_job_id
+
+        WHERE j.deleted_at IS NULL
+          AND j.joborder_id IN ({format_strings})
+        """
+
         source_cursor.execute(
             select_query,
             tuple(job_ids)
         )
 
         rows = source_cursor.fetchall()
+
+        found_ids = {row.get("joborder_id") for row in rows}
+        for job_id in job_ids:
+            if job_id not in found_ids:
+                failed_jobs.append({
+                    "joborder_id": job_id,
+                    "error": "Job not found in source database or marked deleted"
+                })
+
+        # ====================================================
+        # LOCAL DATABASE
+        #
+        # Write:
+        #   joborder_processed
+        # ====================================================
+
+        local_conn = get_local_connection()
+
+        local_cursor = local_conn.cursor()
 
         insert_query = """
         INSERT INTO joborder_processed (
@@ -178,47 +233,87 @@ def process_jobs(job_ids: list):
                 VALUES(source_job_created_at)
         """
 
+        # ====================================================
+        # PROCESS EACH SOURCE JOB
+        # ====================================================
+
         for row in rows:
 
-            joborder_id = row.get("joborder_id")
+            joborder_id = row.get(
+                "joborder_id"
+            )
 
             try:
 
-                company_id = row.get("company_id")
-
-                client_job_id = row.get("client_job_id")
-
-
-                source_job_created_at = row.get("source_job_created_at")
-
-                raw_title = (row.get("title")or "")
-
-                location_1 = (
-                    str(row.get("location_1")or "").strip()
-                    or
-                    str(row.get("acc_location_1")or "").strip()
-)
-
-                job_level = (
-                    str(row.get("salt_level")or "").strip()
-                    or
-                    str(row.get("acc_level")or "").strip())
-
-                raw_description = (row.get("salt_description")or ""
-                                   )
-
-    
-                raw_skills = (
-                    str(row.get("salt_skill")or "").strip()
-                    or
-                    str(row.get("acc_skill")or "").strip()
+                company_id = row.get(
+                    "company_id"
                 )
 
-                clean_title = clean_html_text(raw_title)
+                client_job_id = row.get(
+                    "client_job_id"
+                )
 
-                clean_description = clean_html_text(raw_description)
+                source_job_created_at = row.get(
+                    "source_job_created_at"
+                )
 
-                clean_skills = clean_html_text(raw_skills)
+                raw_title = (
+                    row.get("title")
+                    or ""
+                )
+
+                location_1 = (
+                    str(
+                        row.get("location_1")
+                        or ""
+                    ).strip()
+                    or
+                    str(
+                        row.get("acc_location_1")
+                        or ""
+                    ).strip()
+                )
+
+                job_level = (
+                    str(
+                        row.get("salt_level")
+                        or ""
+                    ).strip()
+                    or
+                    str(
+                        row.get("acc_level")
+                        or ""
+                    ).strip()
+                )
+
+                raw_description = (
+                    row.get("salt_description")
+                    or ""
+                )
+
+                raw_skills = (
+                    str(
+                        row.get("salt_skill")
+                        or ""
+                    ).strip()
+                    or
+                    str(
+                        row.get("acc_skill")
+                        or ""
+                    ).strip()
+                )
+
+                clean_title = clean_html_text(
+                    raw_title
+                )
+
+                clean_description = clean_html_text(
+                    raw_description
+                )
+
+                clean_skills = clean_html_text(
+                    raw_skills
+                )
 
                 semantic_text = build_semantic_text(
                     raw_title,
@@ -262,6 +357,13 @@ def process_jobs(job_ids: list):
                     values
                 )
 
+                # Job successfully reached
+                # joborder_processed.
+
+                successful_job_ids.append(
+                    joborder_id
+                )
+
             except Exception as e:
 
                 print(
@@ -274,21 +376,26 @@ def process_jobs(job_ids: list):
                     "error": str(e)
                 })
 
-                continue
+        # ====================================================
+        # COMMIT LOCAL WRITES
+        # ====================================================
 
-
-        conn.commit()
+        local_conn.commit()
 
         return {
             "status": "processing_done",
-            "processed_jobs": len(rows) - len(failed_jobs),
+            "processed_jobs": len(successful_job_ids),
+            "successful_job_ids": successful_job_ids,
             "failed_jobs": failed_jobs
         }
 
     except Exception as e:
 
-        if conn:
-            conn.rollback()
+        if local_conn:
+            try:
+                local_conn.rollback()
+            except Exception:
+                pass
 
         print(
             f"Job processing failed: {e}"
@@ -297,17 +404,39 @@ def process_jobs(job_ids: list):
         return {
             "status": "processing_failed",
             "processed_jobs": 0,
-            "failed_jobs": failed_jobs,
+            "successful_job_ids": [],
+            "failed_jobs": [
+                {
+                    "joborder_id": job_id,
+                    "error": str(e)
+                }
+                for job_id in job_ids
+            ],
             "error": str(e)
         }
 
     finally:
 
         if source_cursor:
-            source_cursor.close()
+            try:
+                source_cursor.close()
+            except Exception:
+                pass
+
+        if source_conn:
+            try:
+                source_conn.close()
+            except Exception:
+                pass
 
         if local_cursor:
-            local_cursor.close()
+            try:
+                local_cursor.close()
+            except Exception:
+                pass
 
-        if conn:
-            conn.close()
+        if local_conn:
+            try:
+                local_conn.close()
+            except Exception:
+                pass

@@ -3,11 +3,14 @@ import os
 import time
 
 import requests
+from pathlib import Path
 from dotenv import load_dotenv
 
-from db import get_connection
+from .db import get_local_connection
 
 
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(ENV_PATH)
 load_dotenv()
 
 
@@ -509,7 +512,7 @@ def build_intent(job_ids: list):
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
 
         read_cursor = conn.cursor(
             dictionary=True

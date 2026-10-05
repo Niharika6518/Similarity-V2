@@ -1,8 +1,7 @@
 import json
 
 from sentence_transformers import SentenceTransformer
-from db import get_connection
-
+from .db import get_local_connection
 from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
 
@@ -206,7 +205,7 @@ def build_embeddings(job_ids: list):
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
 
         read_cursor = conn.cursor(
             dictionary=True

@@ -2,13 +2,13 @@ import time
 import json
 import threading
 
-from db import get_connection
+from .db import get_local_connection
 
-from job_processed import process_jobs
-from job_intent import build_intent
-from job_embeddings import build_embeddings
+from .job_processed import process_jobs
+from .job_intent import build_intent
+from .job_embeddings import build_embeddings
 
-from task_manager import (
+from .task_manager import (
     update_task_status,
     update_progress,
     log_task_event
@@ -23,7 +23,7 @@ def fetch_pending_task():
 
     try:
 
-        conn = get_connection()
+        conn = get_local_connection()
 
         cursor = conn.cursor(
             dictionary=True
